@@ -2,18 +2,20 @@ name: probe
 on: [push, workflow_dispatch]
 permissions: {}
 jobs:
-  each:
-    runs-on: ubuntu-latest
+  cold:
+    runs-on: ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix:
-        rep: [1, 2, 3]
+        image: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm]
+        set: [quick, quick-android]
+        rep: [1, 2]
     steps:
       - run: |
+          grep PRETTY /etc/os-release; df -B1 / | tail -1
+          a=$(df -B1 --output=avail / | tail -1); s=$(date +%s.%N)
           sudo mount -o remount,nodiscard /
-          t() { a=$(df -B1 --output=avail / | tail -1); s=$(date +%s.%N); sudo sh -c "$2"; e=$(date +%s.%N); b=$(df -B1 --output=avail / | tail -1)
-                echo "EACH $1 s=$(echo "$e - $s" | bc) gb=$(echo "scale=2; ($b - $a)/1000000000" | bc) files=$3"; }
-          for d in /usr/local/lib/android /usr/share/dotnet /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL /usr/local/share/powershell; do
-            n=$(sudo find "$d" | wc -l); t "$d" "rm -rf $d" "$n"; done
-          t swap "swapoff -a; rm -f /swapfile /mnt/swapfile" 1
-          t docker "docker image prune --all --force >/dev/null" -
+          sudo swapoff -a; sudo rm -rf /swapfile /mnt/swapfile /usr/share/swift /usr/local/share/powershell /usr/local/.ghcup /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          [ "${{ matrix.set }}" = quick-android ] && sudo rm -rf /usr/local/lib/android
+          e=$(date +%s.%N); b=$(df -B1 --output=avail / | tail -1)
+          echo "COLD ${{ matrix.image }} ${{ matrix.set }} s=$(echo "$e - $s" | bc) freed_gb=$(echo "scale=1; ($b - $a)/1000000000" | bc) before_gb=$(echo "scale=1; $a/1000000000" | bc) after_gb=$(echo "scale=1; $b/1000000000" | bc)"
