@@ -2,43 +2,18 @@ name: probe
 on: [push, workflow_dispatch]
 permissions: {}
 jobs:
-  sizes:
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          df -B1 /
-          sudo du -sh /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/* \
-            /usr/lib/jvm /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/lib/google-cloud-sdk \
-            /opt/microsoft /opt/google /opt/az /usr/local/julia* /usr/share/miniconda /usr/local/aws-cli /usr/lib/mono \
-            /usr/local/lib/node_modules /mnt/swapfile /swapfile 2>&1 | sort -h
-          docker system df; swapon --show; nproc; free -g
-  free:
+  each:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        method: [action, rm, nodiscard-rm, background]
         rep: [1, 2, 3]
     steps:
-      - name: before
-        run: echo "BEFORE=$(df -B1 --output=avail / | tail -1)" >> "$GITHUB_ENV"; echo "T0=$(date +%s.%N)" >> "$GITHUB_ENV"
-      - name: action
-        if: matrix.method == 'action'
-        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
-      - name: rm
-        if: matrix.method == 'rm' || matrix.method == 'nodiscard-rm'
-        run: |
-          [ "${{ matrix.method }}" = nodiscard-rm ] && sudo mount -o remount,nodiscard /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          sudo docker image prune --all --force >/dev/null
-          sudo swapoff -a; sudo rm -f /mnt/swapfile /swapfile
-      - name: background
-        if: matrix.method == 'background'
-        run: |
+      - run: |
           sudo mount -o remount,nodiscard /
-          nohup sudo sh -c 'rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; docker image prune --all --force; swapoff -a; rm -f /mnt/swapfile /swapfile; touch /tmp/freed' >/dev/null 2>&1 &
-      - name: after
-        run: |
-          T1=$(date +%s.%N); while [ "${{ matrix.method }}" = background ] && [ ! -e /tmp/freed ]; do sleep 0.2; done; T2=$(date +%s.%N)
-          A=$(df -B1 --output=avail / | tail -1)
-          echo "RESULT method=${{ matrix.method }} step_s=$(echo "$T1 - $T0" | bc) done_s=$(echo "$T2 - $T0" | bc) freed_gb=$(echo "scale=1; ($A - $BEFORE)/1000000000" | bc) avail_gb=$(echo "scale=1; $A/1000000000" | bc)"
+          t() { a=$(df -B1 --output=avail / | tail -1); s=$(date +%s.%N); sudo sh -c "$2"; e=$(date +%s.%N); b=$(df -B1 --output=avail / | tail -1)
+                echo "EACH $1 s=$(echo "$e - $s" | bc) gb=$(echo "scale=2; ($b - $a)/1000000000" | bc) files=$3"; }
+          for d in /usr/local/lib/android /usr/share/dotnet /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL /usr/local/share/powershell; do
+            n=$(sudo find "$d" | wc -l); t "$d" "rm -rf $d" "$n"; done
+          t swap "swapoff -a; rm -f /swapfile /mnt/swapfile" 1
+          t docker "docker image prune --all --force >/dev/null" -
